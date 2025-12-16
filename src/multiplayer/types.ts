@@ -70,3 +70,10 @@ export interface QueueEntry {
   joinedAt: number
 }
 
+// Data channel message types for real-time P2P sync
+export type DataChannelMessage =
+  | { type: 'score'; score: number; combo: number; maxCombo: number }
+  | { type: 'slice'; x: number; y: number; fruitId: string }
+  | { type: 'ping'; ts: number }
+  | { type: 'pong'; ts: number }
+

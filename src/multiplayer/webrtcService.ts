@@ -13,18 +13,40 @@ import {
 } from 'firebase/firestore'
 import { getDb, isFirebaseEnabled } from '@/services/firebase'
 
-// STUN servers for NAT traversal
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
+// ICE servers for NAT traversal
+// STUN: Helps discover public IP (free, sufficient for ~80% of connections)
+// TURN: Relays traffic when direct connection fails (required for ~20% behind strict NAT)
+const getIceServers = (): RTCConfiguration => {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-  ],
+  ]
+
+  // Add TURN server if configured (significantly improves connectivity)
+  // Get credentials from environment variables (Twilio, Xirsys, coturn, etc.)
+  const turnUrl = import.meta.env.VITE_TURN_URL
+  const turnUsername = import.meta.env.VITE_TURN_USERNAME
+  const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL
+
+  if (turnUrl && turnUsername && turnCredential) {
+    iceServers.push({
+      urls: turnUrl,
+      username: turnUsername,
+      credential: turnCredential,
+    })
+    console.log('[WebRTC] TURN server configured')
+  }
+
+  return { iceServers }
 }
+
+const ICE_SERVERS = getIceServers()
 
 export interface WebRTCConnection {
   peerConnection: RTCPeerConnection
   localStream: MediaStream | null
   remoteStream: MediaStream | null
+  dataChannel: RTCDataChannel | null
   unsubscribes: Unsubscribe[]
 }
 
@@ -36,7 +58,8 @@ export async function createPeerConnection(
   playerId: string,
   isHost: boolean,
   localStream: MediaStream,
-  onRemoteStream: (stream: MediaStream) => void
+  onRemoteStream: (stream: MediaStream) => void,
+  onDataChannel?: (channel: RTCDataChannel) => void
 ): Promise<WebRTCConnection | null> {
   if (!isFirebaseEnabled()) {
     console.warn('[WebRTC] Firebase not enabled')
@@ -52,15 +75,56 @@ export async function createPeerConnection(
   const pc = new RTCPeerConnection(ICE_SERVERS)
   const unsubscribes: Unsubscribe[] = []
   let remoteStream: MediaStream | null = null
+  let dataChannel: RTCDataChannel | null = null
   
   // Queue for ICE candidates that arrive before remote description is set
   const pendingIceCandidates: RTCIceCandidateInit[] = []
   let remoteDescriptionSet = false
 
-  // Add local tracks to connection
-  localStream.getTracks().forEach((track) => {
-    pc.addTrack(track, localStream)
-  })
+  // Add local tracks to connection with optimized video constraints
+  // The opponent view is small, so we can significantly reduce resolution/framerate
+  for (const track of localStream.getTracks()) {
+    if (track.kind === 'video') {
+      // Clone and constrain video track for lower bandwidth
+      // Original track stays high-res for hand tracking
+      const clonedTrack = track.clone()
+      try {
+        await clonedTrack.applyConstraints({
+          width: { ideal: 320 },
+          height: { ideal: 240 },
+          frameRate: { ideal: 15 },
+        })
+        console.log('[WebRTC] Video constrained to 320x240@15fps for lower bandwidth')
+      } catch (e) {
+        console.warn('[WebRTC] Failed to apply video constraints:', e)
+      }
+      pc.addTrack(clonedTrack, localStream)
+    } else {
+      pc.addTrack(track, localStream)
+    }
+  }
+
+  // Data channel setup - host creates, guest receives
+  if (isHost) {
+    // Host creates the data channel
+    dataChannel = pc.createDataChannel('gameState', {
+      ordered: false, // Allow out-of-order for lower latency
+      maxRetransmits: 0, // No retransmits for real-time data
+    })
+    dataChannel.onopen = () => {
+      console.log('[WebRTC] Data channel opened (host)')
+      onDataChannel?.(dataChannel!)
+    }
+  } else {
+    // Guest receives the data channel
+    pc.ondatachannel = (event) => {
+      dataChannel = event.channel
+      dataChannel.onopen = () => {
+        console.log('[WebRTC] Data channel opened (guest)')
+        onDataChannel?.(dataChannel!)
+      }
+    }
+  }
 
   // Handle incoming remote tracks
   pc.ontrack = (event) => {
@@ -105,23 +169,60 @@ export async function createPeerConnection(
     pendingIceCandidates.length = 0
   }
 
-  // Handle ICE candidates
-  pc.onicecandidate = async (event) => {
-    if (event.candidate) {
-      try {
-        const candidateDoc = doc(iceCandidatesCol, Date.now().toString())
-        await setDoc(candidateDoc, event.candidate.toJSON())
-      } catch (error) {
-        console.error('[WebRTC] Failed to send ICE candidate:', error)
-      }
+  // Handle ICE candidates with batching to reduce Firestore writes
+  // Candidates are collected and written in batches every 100ms
+  const pendingOutgoingCandidates: RTCIceCandidateInit[] = []
+  let batchTimeout: ReturnType<typeof setTimeout> | null = null
+
+  const flushCandidateBatch = async () => {
+    if (pendingOutgoingCandidates.length === 0) return
+    
+    const batch = [...pendingOutgoingCandidates]
+    pendingOutgoingCandidates.length = 0
+    batchTimeout = null
+
+    try {
+      // Write all candidates as a single document with array
+      const batchDoc = doc(iceCandidatesCol, `batch_${Date.now()}`)
+      await setDoc(batchDoc, { candidates: batch })
+      console.log(`[WebRTC] Sent ${batch.length} ICE candidates in batch`)
+    } catch (error) {
+      console.error('[WebRTC] Failed to send ICE candidates batch:', error)
     }
   }
 
-  // Listen for remote ICE candidates
+  pc.onicecandidate = (event) => {
+    if (event.candidate) {
+      pendingOutgoingCandidates.push(event.candidate.toJSON())
+      
+      // Schedule batch flush if not already scheduled
+      if (!batchTimeout) {
+        batchTimeout = setTimeout(flushCandidateBatch, 100)
+      }
+    } else {
+      // ICE gathering complete - flush any remaining candidates
+      if (batchTimeout) {
+        clearTimeout(batchTimeout)
+        batchTimeout = null
+      }
+      flushCandidateBatch()
+    }
+  }
+
+  // Listen for remote ICE candidates (supports both batched and individual formats)
   const unsubIce = onSnapshot(remoteIceCol, (snapshot) => {
     snapshot.docChanges().forEach((change) => {
       if (change.type === 'added') {
-        addIceCandidate(change.doc.data() as RTCIceCandidateInit)
+        const data = change.doc.data()
+        // Check if this is a batched document (has 'candidates' array)
+        if (data.candidates && Array.isArray(data.candidates)) {
+          for (const candidate of data.candidates) {
+            addIceCandidate(candidate as RTCIceCandidateInit)
+          }
+        } else {
+          // Legacy individual candidate format
+          addIceCandidate(data as RTCIceCandidateInit)
+        }
       }
     })
   })
@@ -194,6 +295,7 @@ export async function createPeerConnection(
     peerConnection: pc,
     localStream,
     remoteStream,
+    dataChannel,
     unsubscribes,
   }
 }

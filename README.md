@@ -88,6 +88,11 @@ VITE_FIREBASE_PROJECT_ID=your-project-id
 VITE_FIREBASE_STORAGE_BUCKET=your-project.appspot.com
 VITE_FIREBASE_MESSAGING_SENDER_ID=your-sender-id
 VITE_FIREBASE_APP_ID=your-app-id
+
+# Optional: TURN server for better connectivity (helps ~20% of users behind strict NAT)
+VITE_TURN_URL=turn:your-turn-server.com:3478
+VITE_TURN_USERNAME=your-username
+VITE_TURN_CREDENTIAL=your-credential
 ```
 
 Firebase quickstart:

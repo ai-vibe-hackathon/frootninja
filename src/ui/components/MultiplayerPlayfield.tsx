@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useHandData } from '@/cv'
 import { useGameStore } from '@/state/gameStore'
-import { useMultiplayerRoom, SeededRNG, updateRoomState, useWebRTC } from '@/multiplayer'
+import { useMultiplayerRoom, SeededRNG, updateRoomState, useWebRTC, type DataChannelMessage } from '@/multiplayer'
 import { FruitGame } from '@/game'
 import { useGestureDetection } from '@/services/useGestureDetection'
 import { GestureTrailCanvas } from './GestureTrailCanvas'
@@ -61,12 +61,31 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null)
   const [opponentVideoElement, setOpponentVideoElement] = useState<HTMLVideoElement | null>(null)
 
-  // WebRTC for opponent video - enable early and keep alive through finished state for rematch
-  const { remoteStream, connectionState, reconnect: reconnectWebRTC } = useWebRTC({
+  // P2P opponent data (real-time via data channel, falls back to Firestore)
+  const [p2pOpponentScore, setP2pOpponentScore] = useState(0)
+  const [p2pOpponentCombo, setP2pOpponentCombo] = useState(0)
+  const opponentGameRefForSlice = useRef(opponentGameRef)
+  opponentGameRefForSlice.current = opponentGameRef
+
+  // Handle incoming P2P messages
+  const handleDataMessage = useCallback((message: DataChannelMessage) => {
+    if (message.type === 'score') {
+      setP2pOpponentScore(message.score)
+      setP2pOpponentCombo(message.combo)
+      // maxCombo tracked but only used for final Firestore state
+    } else if (message.type === 'slice') {
+      // Trigger slice effect on opponent's game view
+      opponentGameRefForSlice.current.current?.triggerSliceEffectAtPosition?.(message.x, message.y)
+    }
+  }, [])
+
+  // WebRTC for opponent video + data channel - enable early and keep alive through finished state for rematch
+  const { remoteStream, connectionState, isDataChannelOpen, sendMessage, reconnect: reconnectWebRTC } = useWebRTC({
     roomId,
     isHost,
     localStream,
     enabled: !!localStream && (roomState === 'waiting' || roomState === 'countdown' || roomState === 'playing' || roomState === 'finished'),
+    onDataMessage: handleDataMessage,
   })
 
   // Attach remote stream to opponent video element
@@ -158,6 +177,10 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
       setIsPlaying(false)
       setGameEnded(false)
       gameInitializedRef.current = false
+
+      // Reset P2P opponent state
+      setP2pOpponentScore(0)
+      setP2pOpponentCombo(0)
 
       // Dispose old games
       myGameRef.current?.dispose()
@@ -309,26 +332,36 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
         setMyCombo(newCombo)
         setMyMaxCombo(newMaxCombo)
 
-        // Report slice for opponent visualization
-        if (roomId) {
+        // Report slice via P2P data channel (real-time, <10ms)
+        if (isDataChannelOpen) {
+          sendMessage({
+            type: 'slice',
+            x: lastGesture.origin.x,
+            y: lastGesture.origin.y,
+            fruitId: result.fruitId,
+          })
+        } else if (roomId) {
+          // Fallback to Firestore if data channel not available
           reportSlice(result.fruitId, { x: lastGesture.origin.x, y: lastGesture.origin.y })
         }
       }
     }
-  }, [lastGesture, isPlaying, myScore, myCombo, myMaxCombo])
+  }, [lastGesture, isPlaying, myScore, myCombo, myMaxCombo, isDataChannelOpen, sendMessage, roomId, reportSlice, resetCombo])
 
-  // Sync score immediately when it changes
+  // Sync score via P2P data channel (real-time) - Firestore only for final state
   useEffect(() => {
-    if (isPlaying && roomId) {
-      syncScore(myScore, myCombo, myMaxCombo)
+    if (isPlaying && isDataChannelOpen) {
+      sendMessage({ type: 'score', score: myScore, combo: myCombo, maxCombo: myMaxCombo })
     }
-  }, [myScore, myCombo, myMaxCombo, isPlaying, roomId, syncScore])
+  }, [myScore, myCombo, myMaxCombo, isPlaying, isDataChannelOpen, sendMessage])
 
-  // Track last processed opponent slice to avoid duplicates
+  // Track last processed opponent slice to avoid duplicates (Firestore fallback)
   const lastOpponentSliceRef = useRef<string | null>(null)
 
-  // Watch for opponent slice events and show effects on their game view
+  // Watch for opponent slice events via Firestore (fallback when data channel unavailable)
   useEffect(() => {
+    // Skip if data channel is handling this
+    if (isDataChannelOpen) return
     if (!isPlaying || !opponent?.lastSlice || !opponentGameRef.current) return
     
     const slice = opponent.lastSlice
@@ -339,7 +372,11 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
     // Trigger slice effect on opponent's game
     // The opponent's game has the same fruit spawns, so we can simulate the slice
     opponentGameRef.current.triggerSliceEffectAtPosition?.(slice.position.x, slice.position.y)
-  }, [isPlaying, opponent?.lastSlice])
+  }, [isPlaying, opponent?.lastSlice, isDataChannelOpen])
+
+  // Compute opponent display values (prefer P2P data, fallback to Firestore)
+  const opponentDisplayScore = isDataChannelOpen ? p2pOpponentScore : (opponent?.score || 0)
+  const opponentDisplayCombo = isDataChannelOpen ? p2pOpponentCombo : (opponent?.combo || 0)
 
   const handleGameEnd = useCallback(async () => {
     setGameEnded(true)
@@ -358,7 +395,7 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
     myGameRef.current?.stop()
     opponentGameRef.current?.stop()
 
-    // Final score sync
+    // Final score sync to Firestore (required for winner determination)
     if (roomId) {
       await syncScore(myScore, myCombo, myMaxCombo)
       await endGame()
@@ -483,8 +520,8 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
       <MultiplayerHUD
         myScore={myScore}
         myCombo={myCombo}
-        opponentScore={opponent?.score || 0}
-        opponentCombo={opponent?.combo || 0}
+        opponentScore={opponentDisplayScore}
+        opponentCombo={opponentDisplayCombo}
         timeRemaining={gameTime}
         myName={localPlayer?.name || 'You'}
         opponentName={opponent?.name || 'Opponent'}
@@ -531,10 +568,10 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
           />
           <canvas ref={opponentCanvasRef} className="multiplayer-playfield__canvas" />
           <div className="multiplayer-playfield__label">{opponent?.name || 'OPPONENT'}</div>
-          {/* Opponent's last slice indicator */}
-          {opponent?.score !== undefined && (
+          {/* Opponent's score overlay */}
+          {(opponentDisplayScore > 0 || opponent?.score !== undefined) && (
             <div className="multiplayer-playfield__opponent-score">
-              {opponent.score.toLocaleString()}
+              {opponentDisplayScore.toLocaleString()}
             </div>
           )}
           {/* Connection status indicator */}
