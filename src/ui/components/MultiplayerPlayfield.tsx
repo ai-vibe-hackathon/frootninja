@@ -64,18 +64,16 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
   // P2P opponent data (real-time via data channel, falls back to Firestore)
   const [p2pOpponentScore, setP2pOpponentScore] = useState(0)
   const [p2pOpponentCombo, setP2pOpponentCombo] = useState(0)
-  const opponentGameRefForSlice = useRef(opponentGameRef)
-  opponentGameRefForSlice.current = opponentGameRef
 
   // Handle incoming P2P messages
   const handleDataMessage = useCallback((message: DataChannelMessage) => {
     if (message.type === 'score') {
       setP2pOpponentScore(message.score)
       setP2pOpponentCombo(message.combo)
-      // maxCombo tracked but only used for final Firestore state
     } else if (message.type === 'slice') {
       // Trigger slice effect on opponent's game view
-      opponentGameRefForSlice.current.current?.triggerSliceEffectAtPosition?.(message.x, message.y)
+      // Access opponentGameRef directly since it's stable
+      opponentGameRef.current?.triggerSliceEffectAtPosition?.(message.x, message.y)
     }
   }, [])
 
@@ -332,7 +330,7 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
         setMyCombo(newCombo)
         setMyMaxCombo(newMaxCombo)
 
-        // Report slice via P2P data channel (real-time, <10ms)
+        // Report slice via P2P data channel (real-time, <10ms) or Firestore fallback
         if (isDataChannelOpen) {
           sendMessage({
             type: 'slice',
@@ -341,7 +339,7 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
             fruitId: result.fruitId,
           })
         } else if (roomId) {
-          // Fallback to Firestore if data channel not available
+          // Firestore fallback when data channel not available
           reportSlice(result.fruitId, { x: lastGesture.origin.x, y: lastGesture.origin.y })
         }
       }
@@ -358,21 +356,19 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
   // Track last processed opponent slice to avoid duplicates (Firestore fallback)
   const lastOpponentSliceRef = useRef<string | null>(null)
 
-  // Watch for opponent slice events via Firestore (fallback when data channel unavailable)
+  // Watch for opponent slice events via Firestore (backup sync, always active)
+  // Data channel is faster but Firestore ensures no slices are missed
   useEffect(() => {
-    // Skip if data channel is handling this
-    if (isDataChannelOpen) return
     if (!isPlaying || !opponent?.lastSlice || !opponentGameRef.current) return
     
     const slice = opponent.lastSlice
-    // Skip if we've already processed this slice
+    // Skip if we've already processed this slice (idempotent)
     if (lastOpponentSliceRef.current === slice.id) return
     lastOpponentSliceRef.current = slice.id
 
     // Trigger slice effect on opponent's game
-    // The opponent's game has the same fruit spawns, so we can simulate the slice
     opponentGameRef.current.triggerSliceEffectAtPosition?.(slice.position.x, slice.position.y)
-  }, [isPlaying, opponent?.lastSlice, isDataChannelOpen])
+  }, [isPlaying, opponent?.lastSlice])
 
   // Compute opponent display values (prefer P2P data, fallback to Firestore)
   const opponentDisplayScore = isDataChannelOpen ? p2pOpponentScore : (opponent?.score || 0)

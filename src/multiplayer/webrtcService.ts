@@ -119,9 +119,16 @@ export async function createPeerConnection(
     // Guest receives the data channel
     pc.ondatachannel = (event) => {
       dataChannel = event.channel
-      dataChannel.onopen = () => {
-        console.log('[WebRTC] Data channel opened (guest)')
-        onDataChannel?.(dataChannel!)
+      
+      // Handle case where channel is already open
+      if (dataChannel.readyState === 'open') {
+        console.log('[WebRTC] Data channel already open (guest)')
+        onDataChannel?.(dataChannel)
+      } else {
+        dataChannel.onopen = () => {
+          console.log('[WebRTC] Data channel opened (guest)')
+          onDataChannel?.(dataChannel!)
+        }
       }
     }
   }
