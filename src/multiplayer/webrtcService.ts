@@ -130,6 +130,14 @@ export async function createPeerConnection(
   const iceCandidatesCol = collection(db, 'rooms', roomId, 'signaling', playerId, 'iceCandidates')
   const remoteIceCol = collection(db, 'rooms', roomId, 'signaling', isHost ? 'guest' : 'host', 'iceCandidates')
 
+  // Clean up any stale signaling data from previous sessions
+  try {
+    await deleteDoc(signalingDoc)
+    console.log('[WebRTC] Cleaned up old signaling data')
+  } catch {
+    // Ignore errors - doc might not exist
+  }
+
   // Helper to add ICE candidate (queues if remote description not set)
   const addIceCandidate = async (candidateData: RTCIceCandidateInit) => {
     if (!remoteDescriptionSet) {
