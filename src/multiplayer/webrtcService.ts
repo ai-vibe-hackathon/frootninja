@@ -158,58 +158,40 @@ export async function createPeerConnection(
     pendingIceCandidates.length = 0
   }
 
-  // Handle ICE candidates with batching to reduce Firestore writes
-  // Candidates are collected and written in batches every 100ms
-  const pendingOutgoingCandidates: RTCIceCandidateInit[] = []
-  let batchTimeout: ReturnType<typeof setTimeout> | null = null
-
-  const flushCandidateBatch = async () => {
-    if (pendingOutgoingCandidates.length === 0) return
-    
-    const batch = [...pendingOutgoingCandidates]
-    pendingOutgoingCandidates.length = 0
-    batchTimeout = null
-
-    try {
-      // Write all candidates as a single document with array
-      const batchDoc = doc(iceCandidatesCol, `batch_${Date.now()}`)
-      await setDoc(batchDoc, { candidates: batch })
-      console.log(`[WebRTC] Sent ${batch.length} ICE candidates in batch`)
-    } catch (error) {
-      console.error('[WebRTC] Failed to send ICE candidates batch:', error)
-    }
-  }
-
-  pc.onicecandidate = (event) => {
+  // Handle ICE candidates - send each one individually
+  pc.onicecandidate = async (event) => {
     if (event.candidate) {
-      pendingOutgoingCandidates.push(event.candidate.toJSON())
-      
-      // Schedule batch flush if not already scheduled (50ms for responsiveness)
-      if (!batchTimeout) {
-        batchTimeout = setTimeout(flushCandidateBatch, 50)
+      try {
+        const candidateDoc = doc(iceCandidatesCol, `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`)
+        await setDoc(candidateDoc, event.candidate.toJSON())
+      } catch (error) {
+        console.error('[WebRTC] Failed to send ICE candidate:', error)
       }
     } else {
-      // ICE gathering complete - flush any remaining candidates
-      if (batchTimeout) {
-        clearTimeout(batchTimeout)
-        batchTimeout = null
-      }
-      flushCandidateBatch()
+      console.log('[WebRTC] ICE gathering complete')
     }
   }
 
-  // Listen for remote ICE candidates (supports both batched and individual formats)
+  // Log connection state changes for debugging
+  pc.onconnectionstatechange = () => {
+    console.log('[WebRTC] Connection state:', pc.connectionState)
+  }
+  
+  pc.oniceconnectionstatechange = () => {
+    console.log('[WebRTC] ICE connection state:', pc.iceConnectionState)
+  }
+
+  // Listen for remote ICE candidates
   const unsubIce = onSnapshot(remoteIceCol, (snapshot) => {
     snapshot.docChanges().forEach((change) => {
       if (change.type === 'added') {
         const data = change.doc.data()
-        // Check if this is a batched document (has 'candidates' array)
+        // Support both batched (legacy) and individual formats
         if (data.candidates && Array.isArray(data.candidates)) {
           for (const candidate of data.candidates) {
             addIceCandidate(candidate as RTCIceCandidateInit)
           }
         } else {
-          // Legacy individual candidate format
           addIceCandidate(data as RTCIceCandidateInit)
         }
       }
