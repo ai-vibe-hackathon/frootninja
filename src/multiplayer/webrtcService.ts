@@ -81,28 +81,10 @@ export async function createPeerConnection(
   const pendingIceCandidates: RTCIceCandidateInit[] = []
   let remoteDescriptionSet = false
 
-  // Add local tracks to connection with optimized video constraints
-  // The opponent view is small, so we can significantly reduce resolution/framerate
-  for (const track of localStream.getTracks()) {
-    if (track.kind === 'video') {
-      // Clone and constrain video track for lower bandwidth
-      // Original track stays high-res for hand tracking
-      const clonedTrack = track.clone()
-      try {
-        await clonedTrack.applyConstraints({
-          width: { ideal: 320 },
-          height: { ideal: 240 },
-          frameRate: { ideal: 15 },
-        })
-        console.log('[WebRTC] Video constrained to 320x240@15fps for lower bandwidth')
-      } catch (e) {
-        console.warn('[WebRTC] Failed to apply video constraints:', e)
-      }
-      pc.addTrack(clonedTrack, localStream)
-    } else {
-      pc.addTrack(track, localStream)
-    }
-  }
+  // Add local tracks to connection
+  localStream.getTracks().forEach((track) => {
+    pc.addTrack(track, localStream)
+  })
 
   // Data channel setup - host creates, guest receives
   if (isHost) {
@@ -202,9 +184,9 @@ export async function createPeerConnection(
     if (event.candidate) {
       pendingOutgoingCandidates.push(event.candidate.toJSON())
       
-      // Schedule batch flush if not already scheduled
+      // Schedule batch flush if not already scheduled (50ms for responsiveness)
       if (!batchTimeout) {
-        batchTimeout = setTimeout(flushCandidateBatch, 100)
+        batchTimeout = setTimeout(flushCandidateBatch, 50)
       }
     } else {
       // ICE gathering complete - flush any remaining candidates

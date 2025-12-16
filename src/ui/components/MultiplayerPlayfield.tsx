@@ -532,51 +532,45 @@ export const MultiplayerPlayfield = ({ onExit }: MultiplayerPlayfieldProps) => {
         ✕
       </button>
 
-      {/* Split-screen game areas */}
-      <div className="multiplayer-playfield__games">
-        {/* My game (left side) */}
-        <div className="multiplayer-playfield__my-game">
-          <video
-            ref={handleVideoRef}
-            className="multiplayer-playfield__video"
-            autoPlay
-            playsInline
-            muted
-          />
-          <canvas ref={myCanvasRef} className="multiplayer-playfield__canvas" />
-          <GestureTrailCanvas gesture={lastGesture ?? null} />
-          {bombHit && <div className="bomb-flash-overlay" />}
-          <div className="multiplayer-playfield__label">YOU</div>
-        </div>
+      {/* Main game area - full screen */}
+      <div className="multiplayer-playfield__main-game">
+        <video
+          ref={handleVideoRef}
+          className="multiplayer-playfield__video"
+          autoPlay
+          playsInline
+          muted
+        />
+        <canvas ref={myCanvasRef} className="multiplayer-playfield__canvas" />
+        <GestureTrailCanvas gesture={lastGesture ?? null} />
+        {bombHit && <div className="bomb-flash-overlay" />}
+      </div>
 
-        {/* Divider */}
-        <div className="multiplayer-playfield__divider" />
-
-        {/* Opponent's game (right side) */}
-        <div className="multiplayer-playfield__opponent-game">
-          {/* Opponent's webcam feed via WebRTC */}
-          <video
-            ref={setOpponentVideoElement}
-            className="multiplayer-playfield__video multiplayer-playfield__video--opponent"
-            autoPlay
-            playsInline
-            muted
-          />
-          <canvas ref={opponentCanvasRef} className="multiplayer-playfield__canvas" />
-          <div className="multiplayer-playfield__label">{opponent?.name || 'OPPONENT'}</div>
-          {/* Opponent's score overlay */}
-          {(opponentDisplayScore > 0 || opponent?.score !== undefined) && (
-            <div className="multiplayer-playfield__opponent-score">
-              {opponentDisplayScore.toLocaleString()}
-            </div>
-          )}
-          {/* Connection status indicator */}
-          {!remoteStream && (
-            <div className="multiplayer-playfield__connecting">
-              Connecting video...
-            </div>
-          )}
+      {/* Picture-in-Picture opponent view with game canvas */}
+      <div className="multiplayer-playfield__pip">
+        {/* Opponent's webcam feed via WebRTC */}
+        <video
+          ref={setOpponentVideoElement}
+          className="multiplayer-playfield__pip-video"
+          autoPlay
+          playsInline
+          muted
+        />
+        {/* Opponent's game canvas overlay (shows fruits + slice effects) */}
+        <canvas ref={opponentCanvasRef} className="multiplayer-playfield__pip-canvas" />
+        <div className="multiplayer-playfield__pip-label">
+          {opponent?.name || 'OPPONENT'}
         </div>
+        {/* Score overlay */}
+        <div className="multiplayer-playfield__pip-score">
+          {opponentDisplayScore.toLocaleString()}
+        </div>
+        {/* Connection status */}
+        {!remoteStream && (
+          <div className="multiplayer-playfield__pip-connecting">
+            Connecting...
+          </div>
+        )}
       </div>
     </div>
   )

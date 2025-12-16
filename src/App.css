@@ -3508,19 +3508,13 @@ h1, h2, h3 {
   overflow: hidden;
 }
 
-.multiplayer-playfield__games {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 1fr 4px 1fr;
-  gap: 0;
+/* Main game area - full screen */
+.multiplayer-playfield__main-game {
+  position: absolute;
+  inset: 0;
   padding-top: 60px; /* Space for HUD */
-}
-
-.multiplayer-playfield__my-game,
-.multiplayer-playfield__opponent-game {
-  position: relative;
-  overflow: hidden;
   background: var(--bg-dark);
+  overflow: hidden;
 }
 
 .multiplayer-playfield__video {
@@ -3534,10 +3528,6 @@ h1, h2, h3 {
   z-index: 0;
 }
 
-.multiplayer-playfield__video--opponent {
-  transform: scaleX(1); /* Don't mirror opponent - show them as they appear */
-}
-
 .multiplayer-playfield__canvas {
   position: absolute;
   inset: 0;
@@ -3546,57 +3536,89 @@ h1, h2, h3 {
   z-index: 1;
 }
 
-.multiplayer-playfield__divider {
-  background: linear-gradient(180deg, var(--pastel-lavender), var(--pastel-mint));
-  width: 4px;
+/* Picture-in-Picture opponent view */
+.multiplayer-playfield__pip {
+  position: absolute;
+  bottom: 5rem;
+  right: 1.5rem;
+  width: 280px;
+  aspect-ratio: 4 / 3;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--bg-dark);
+  box-shadow: 
+    0 8px 32px rgba(0, 0, 0, 0.4),
+    0 0 0 2px rgba(255, 255, 255, 0.1);
+  z-index: 100;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-.multiplayer-playfield__label {
+.multiplayer-playfield__pip:hover {
+  transform: scale(1.02);
+  box-shadow: 
+    0 12px 40px rgba(0, 0, 0, 0.5),
+    0 0 0 2px var(--pastel-rose);
+}
+
+.multiplayer-playfield__pip-video {
   position: absolute;
-  bottom: 1rem;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0.5rem 1.5rem;
-  background: rgba(0, 0, 0, 0.6);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  opacity: 0.6;
+}
+
+.multiplayer-playfield__pip-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.multiplayer-playfield__pip-label {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(8px);
-  border-radius: 2rem;
-  font-size: 0.75rem;
+  border-radius: 1rem;
+  font-size: 0.65rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  color: var(--text-main);
-}
-
-.multiplayer-playfield__my-game .multiplayer-playfield__label {
-  color: var(--pastel-mint);
-}
-
-.multiplayer-playfield__opponent-game .multiplayer-playfield__label {
   color: var(--pastel-rose);
+  z-index: 10;
 }
 
-.multiplayer-playfield__opponent-score {
+.multiplayer-playfield__pip-score {
+  position: absolute;
+  bottom: 0.5rem;
+  right: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+  border-radius: 1rem;
+  font-size: 1rem;
+  font-weight: 900;
+  color: var(--text-main);
+  font-family: 'Space Grotesk', sans-serif;
+  z-index: 10;
+}
+
+.multiplayer-playfield__pip-connecting {
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  font-size: 4rem;
-  font-weight: 900;
-  color: rgba(255, 255, 255, 0.1);
-  font-family: 'Space Grotesk', sans-serif;
-  pointer-events: none;
-}
-
-.multiplayer-playfield__connecting {
-  position: absolute;
-  bottom: 4rem;
-  left: 50%;
-  transform: translateX(-50%);
   padding: 0.5rem 1rem;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(8px);
   border-radius: 1rem;
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
@@ -3894,36 +3916,26 @@ h1, h2, h3 {
   -webkit-text-fill-color: transparent;
 }
 
-/* Responsive: PIP mode for smaller screens */
+/* Responsive: Smaller PIP for mobile */
+@media (max-width: 768px) {
+  .multiplayer-playfield__pip {
+    width: 180px;
+    bottom: 6rem;
+    right: 0.75rem;
+  }
+
+  .multiplayer-playfield__pip-label {
+    font-size: 0.55rem;
+    padding: 0.2rem 0.5rem;
+  }
+
+  .multiplayer-playfield__pip-score {
+    font-size: 0.85rem;
+    padding: 0.2rem 0.5rem;
+  }
+}
+
 @media (max-width: 1023px) {
-  .multiplayer-playfield__games {
-    grid-template-columns: 1fr;
-  }
-
-  .multiplayer-playfield__divider {
-    display: none;
-  }
-
-  .multiplayer-playfield__opponent-game {
-    position: absolute;
-    bottom: 5rem;
-    right: 1rem;
-    width: 35%;
-    max-width: 200px;
-    aspect-ratio: 4/3;
-    border-radius: 1rem;
-    overflow: hidden;
-    border: 2px solid var(--pastel-lavender);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-    z-index: 50;
-  }
-
-  .multiplayer-playfield__opponent-game .multiplayer-playfield__label {
-    bottom: 0.5rem;
-    padding: 0.25rem 0.75rem;
-    font-size: 0.6rem;
-  }
-
   .multiplayer-hud {
     flex-wrap: wrap;
     gap: 0.5rem;
@@ -3950,7 +3962,8 @@ h1, h2, h3 {
   }
 
   .multiplayer-gameover__vs {
-    /* Keep VS horizontal on mobile - no rotation */
+    /* Keep VS horizontal on mobile */
+    display: block;
   }
 }
 
